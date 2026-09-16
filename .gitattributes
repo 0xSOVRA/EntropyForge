@@ -1,0 +1,6 @@
+* text=auto
+bip39gen.py -text
+english.txt -text
+bip39gen.sha256 -text
+*.bat text eol=crlf
+*.command text eol=lf

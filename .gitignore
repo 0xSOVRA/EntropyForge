@@ -1,0 +1,25 @@
+# --- NEVER commit generated secrets or their output ---
+*.seed
+*.mnemonic
+*.passphrase
+seed*.txt
+seeds*.txt
+passphrase*.txt
+shares*.txt
+share*.txt
+mnemonic*.txt
+*.wif
+*.key
+secret*.txt
+
+# --- OS / editor / Python cruft ---
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+*.pyo
+.vscode/
+.idea/
+
+# personal scratch notes (not part of the project)
+Commands.txt
