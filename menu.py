@@ -4,13 +4,24 @@ Interactive menu for bip39gen. Pick what to do without typing commands.
 
 This is a thin front end: every choice just calls bip39gen.py's own tested code
 (same entropy floors, air-gap guard, device-RNG health test, multi-source XOR,
-and self-test). It adds no new randomness and writes nothing to disk.
+and self-test). It adds no randomness to any secret and writes nothing to disk.
 
 Run it by double-clicking start-windows.bat (Windows) or start-mac.command (Mac),
 or directly:  python3 menu.py   (Windows: python menu.py)
 """
 import os
+import secrets
 import sys
+import tempfile
+
+# Never load or write cached bytecode for bip39gen. Otherwise Python runs any
+# __pycache__/bip39gen.*.pyc whose header matches the source's timestamp and
+# size, even a planted one, which would bypass --verify-self (that hashes the
+# .py source). Disabling writes and pointing the cache at an empty, random
+# location forces a fresh compile from the verified source every time and
+# leaves nothing on disk. The random name is not used for any secret.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = os.path.join(tempfile.gettempdir(), "no-pycache-" + secrets.token_hex(8))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)  # so english.txt and bip39gen.py are found next to this file

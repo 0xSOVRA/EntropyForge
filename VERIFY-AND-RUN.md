@@ -49,7 +49,7 @@ If it says “command not found”, on Windows try `python --version` instead.
 This compares the file to the known-good fingerprint automatically:
 
 ```bash
-echo "9cfadcbe702b6a80383ac998cd965464140adacf280aabe368c15f957a0d9d57  bip39gen.py" | sha256sum -c
+echo "01e6cc6da7fe28e96c7e71b4f17eb1f5fd0217afd7691b3cdd77841b87f33474  bip39gen.py" | sha256sum -c
 ```
 
 Expected: `bip39gen.py: OK`
@@ -57,7 +57,7 @@ If it says `FAILED`, **do not use the file**, it has been changed.
 
 > On **macOS** use this instead:
 > ```bash
-> echo "9cfadcbe702b6a80383ac998cd965464140adacf280aabe368c15f957a0d9d57  bip39gen.py" | shasum -a 256 -c
+> echo "01e6cc6da7fe28e96c7e71b4f17eb1f5fd0217afd7691b3cdd77841b87f33474  bip39gen.py" | shasum -a 256 -c
 > ```
 
 ---

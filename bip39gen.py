@@ -1167,8 +1167,10 @@ def _rawdice_to_entropy(rolls: str, bits: int):
     return int(bitstr, 2).to_bytes(bits // 8, "big")
 
 
-def dice_quality(rolls: str):
-    """Sanity-check a string of d6 rolls (all 1-6). Returns (findings, stats).
+def dice_quality(rolls: str, faces: str = "123456"):
+    """Sanity-check a string of die rolls over the given faces. Returns
+    (findings, stats). Whitened dice use all six faces; raw dice are judged
+    over 1-4 only, because 5 and 6 are discarded and never become bits.
 
     Catches GROSS rigging only, a stuck/heavily-loaded die, too few distinct
     faces, an over-long identical run, or a copy-pasted/periodic sequence. It
@@ -1176,20 +1178,23 @@ def dice_quality(rolls: str):
     """
     findings = []
     n = len(rolls)
-    counts = {f: rolls.count(f) for f in "123456"}
+    k = len(faces)
+    counts = {f: rolls.count(f) for f in faces}
     distinct = sum(1 for c in counts.values() if c > 0)
     missing = [f for f, c in counts.items() if c == 0]
 
-    if distinct <= 3:
-        findings.append(("FAIL", f"only {distinct} of 6 faces ever appear, stuck/loaded die or faked input"))
+    if distinct <= k // 2:
+        findings.append(("FAIL", f"only {distinct} of {k} faces ever appear, stuck/loaded die or faked input"))
     elif missing and n >= 50:
         findings.append(("WARN", f"face(s) {','.join(missing)} never rolled in {n} rolls, unusual for a fair die"))
 
-    exp = n / 6.0
+    exp = n / k
     chi2 = sum((c - exp) ** 2 / exp for c in counts.values()) if n else 0.0
-    if chi2 > 20.5:          # df=5, ~p<0.001
+    # chi-square (WARN, FAIL) thresholds by degrees of freedom k-1 (~p=0.02 / p=0.001)
+    warn_th, fail_th = {5: (13.4, 20.5), 3: (9.8, 16.3)}.get(k - 1, (13.4, 20.5))
+    if chi2 > fail_th:
         findings.append(("FAIL", f"face frequencies strongly biased (chi2={chi2:.1f}, ~p<0.001)"))
-    elif chi2 > 13.4:        # df=5, ~p<0.02
+    elif chi2 > warn_th:
         findings.append(("WARN", f"face frequencies somewhat uneven (chi2={chi2:.1f}), may be chance"))
 
     longest = cur = 1 if n else 0
@@ -1216,14 +1221,14 @@ def dice_quality(rolls: str):
     return findings, {"n": n, "counts": counts, "distinct": distinct, "chi2": chi2, "longest": longest}
 
 
-def _check_dice_quality(rolls: str, force: bool) -> None:
-    findings, stats = dice_quality(rolls)
+def _check_dice_quality(rolls: str, force: bool, faces: str = "123456") -> None:
+    findings, stats = dice_quality(rolls, faces)
     c = stats["counts"]
     print("\n  Dice-quality check (catches OBVIOUS rigging only; it cannot prove")
     print("  genuine randomness or spot a subtly loaded die):")
-    print("    face counts:  " + "   ".join(f"{f}:{c[f]}" for f in "123456")
+    print("    face counts:  " + "   ".join(f"{f}:{c[f]}" for f in faces)
           + f"    (n={stats['n']}, chi2={stats['chi2']:.1f})")
-    per, total = min_entropy_bits(rolls)
+    per, total = min_entropy_bits(rolls, faces)
     print(f"    min-entropy:  ~{per:.2f} bits/roll  ->  ~{total:.0f} bits total "
           f"(conservative NIST-style estimate)")
     if not findings:
@@ -1287,8 +1292,12 @@ def raw_dice_bits(nbits: int, force: bool = False) -> str:
     print(f"\nRAW DICE, each accepted roll = 2 bits (5/6 discarded, unbiased, 1:1).")
     print(f"Need {need} accepted rolls (1-4) for {nbits} bits.")
     rolls = _gather_dice(need, accepted_only=True)
-    _check_dice_quality(rolls, force)
-    return "".join(_DICE2BITS[c] for c in rolls if c in _DICE2BITS)[:nbits]
+    # Judge only the accepted 1-4 rolls, over four faces. Checking the raw
+    # string as a six-sided die falsely aborted anyone who, as the prompt
+    # instructs, entered only 1-4 (5 and 6 "missing" looked like rigging).
+    accepted = "".join(c for c in rolls if c in _DICE2BITS)
+    _check_dice_quality(accepted, force, faces="1234")
+    return "".join(_DICE2BITS[c] for c in accepted)[:nbits]
 
 
 # --------------------------------------------------------------------------- #
@@ -1490,14 +1499,25 @@ def selftest(words=None) -> None:
     req(_rawdice_to_entropy("5612634", 8) == bytes([0x1B]), "raw-dice discard 5/6")
 
     # 2a3. Dice-quality detector: must FAIL obvious rigging, pass real randomness.
-    def _has_fail(rolls):
-        return any(s == "FAIL" for s, _ in dice_quality(rolls)[0])
+    def _has_fail(rolls, faces="123456"):
+        return any(s == "FAIL" for s, _ in dice_quality(rolls, faces)[0])
     req(_has_fail("123456" * 20), "detector missed a periodic sequence")
     req(_has_fail("1" * 99), "detector missed a stuck die")
     req(_has_fail("36" * 60), "detector missed a two-face die")
-    # 300 CSPRNG rolls should essentially never trip a FALSE FAIL.
-    good = "".join(secrets.choice("123456") for _ in range(300))
-    req(not _has_fail(good), f"detector false-positived on random rolls: {good}")
+    # Fair-looking input must NOT trip a false FAIL. The rolls are FIXED
+    # (derived from a constant hash), never fresh CSPRNG rolls: random input
+    # made this self-test itself fail by chance in ~0.1% of runs.
+    _stream = b"".join(hashlib.sha512(b"bip39gen-selftest-dice" + bytes([i])).digest()
+                       for i in range(5))
+    good = "".join("123456"[b % 6] for b in _stream[:300])
+    req(not _has_fail(good), "detector false-positived on fair 1-6 rolls")
+    # Raw dice is judged over faces 1-4 only (5/6 are discarded): fair 1-4
+    # input, exactly what the prompt asks for, must pass; rigging must FAIL.
+    good4 = "".join("1234"[b & 3] for b in _stream[:128])
+    req(not _has_fail(good4, "1234"), "raw-dice check falsely FAILed fair 1-4 rolls")
+    req(_has_fail("".join("12"[b & 1] for b in _stream[:128]), "1234"),
+        "raw-dice check missed a 2-face die")
+    req(_has_fail("1234" * 32, "1234"), "raw-dice check missed a periodic sequence")
 
     # 2b. secp256k1: private key 1 -> generator point G (compressed).
     req(_priv_to_pub(1).hex() ==

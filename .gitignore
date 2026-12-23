@@ -23,3 +23,6 @@ __pycache__/
 
 # personal scratch notes (not part of the project)
 Commands.txt
+
+# local Claude Code settings (machine-specific, never part of the project)
+.claude/settings.local.json

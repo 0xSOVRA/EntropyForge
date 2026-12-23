@@ -8,6 +8,48 @@ BIP39 / BIP32 / BIP84 / BIP86 test vectors, and by the recorded SHA-256 in `bip3
 
 ---
 
+## [1.6.4], 2026-12-23
+
+### Fixed
+- **`--raw-dice` no longer aborts on fair rolls.** The raw-dice prompt asks for "accepted
+  rolls (1-4)", but the quality check judged the input as a six-sided die. Anyone who
+  entered only 1-4 (re-rolling 5 and 6 at the table, as instructed) always hit a
+  chi-square FAIL because 5 and 6 "never appeared", so raw-dice generation was impossible
+  without `--force`. The check now looks only at the accepted 1-4 rolls and uses
+  four-face statistics (expected count n/4; chi-square cutoffs for 3 degrees of freedom,
+  WARN above 9.8 and FAIL above 16.3). Rigged input is still caught, and the whitened
+  `--dice` check is unchanged. Same fix as in Monero Entropy Forge.
+- **The self-test can no longer fail by chance.** One check fed 300 fresh random rolls to
+  the dice-quality detector and required no FAIL. A fair die trips that FAIL about 0.1% of
+  the time, so roughly one run in 900 stopped with "SELFTEST FAILED" before generating.
+  The check now uses fixed rolls derived from a constant hash.
+
+### Security
+- **The menu can no longer be tricked into running planted bytecode.** `menu.py` imports
+  `bip39gen`, and Python runs any cached `__pycache__/bip39gen.*.pyc` whose header matches
+  the source file's timestamp and size, even one planted by someone with write access to
+  the folder (for example the USB stick). `--verify-self` hashes the `.py` source, so it
+  would still report MATCH while different code ran; `python -B` does not prevent this.
+  The menu now disables bytecode writes and points the cache at an empty, random location,
+  so it always compiles the verified source and leaves nothing on disk. Running
+  `bip39gen.py` directly was never affected.
+
+### Changed
+- `start-mac.command` is now stored as executable in git, so double-clicking it works on
+  a fresh clone without `chmod +x`.
+- `.gitignore` now excludes `.claude/settings.local.json` (machine-specific tool settings).
+- `LICENSE` copyright holder is now 0xSOVRA, matching the commit identity.
+
+### Added
+- Self-test coverage for the raw-dice check: fair 1-4 input must pass, and a two-face or
+  periodic input must FAIL.
+
+### Notes
+- The entropy pipeline (CSPRNG XOR physical) and all key/address math are unchanged. The
+  script hash changed, so `bip39gen.sha256` and every document quoting it were updated.
+
+---
+
 ## [1.6.3], 2026-09-16
 
 ### Security
