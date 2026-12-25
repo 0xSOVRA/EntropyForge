@@ -12,7 +12,7 @@ Copy-paste commands for every purpose. **Run offline** for anything with real va
 ```bash
 # Confirm the file is the audited/original version
 sha256sum bip39gen.py
-# -> 01e6cc6da7fe28e96c7e71b4f17eb1f5fd0217afd7691b3cdd77841b87f33474
+# -> 5a52e0a86005d461c518b6c0434c8b24eebf74c22468929137c353558f40e552
 
 # Prove the code is correct (matches official test vectors)
 python3 bip39gen.py --selftest

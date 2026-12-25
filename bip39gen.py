@@ -54,14 +54,31 @@ KNOWN LIMITATIONS
    generated mnemonic against an independent implementation before funding it.
 """
 
-import argparse
-import hashlib
-import hmac
 import os
-import secrets
-import struct
 import sys
-import unicodedata
+
+
+# Import nothing from this script's own folder. Python puts that folder first on
+# sys.path, so a planted secrets.py, hashlib.py or sourceless .pyc next to this
+# file would replace the real standard-library module and could rig every
+# "random" byte, while --verify-self (which hashes only this file) still said
+# MATCH. Drop the folder before any other import. os and sys are loaded by the
+# interpreter before this script starts, so they cannot be shadowed this way.
+def _drop_own_folder_from_path():
+    own = {os.path.normcase(os.path.realpath(d)) for d in
+           (os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.realpath(__file__)))}
+    sys.path[:] = [p for p in sys.path
+                   if os.path.normcase(os.path.realpath(p or os.curdir)) not in own]
+
+
+_drop_own_folder_from_path()
+
+import argparse  # noqa: E402  (must come after the sys.path fix above)
+import hashlib  # noqa: E402
+import hmac  # noqa: E402
+import secrets  # noqa: E402
+import struct  # noqa: E402
+import unicodedata  # noqa: E402
 
 WORDS_TO_ENT_BITS = {12: 128, 15: 160, 18: 192, 21: 224, 24: 256}
 
@@ -674,16 +691,26 @@ def looks_online() -> bool:
 
     A UDP 'connect' only selects a source interface from the routing table; it
     transmits nothing. If a default route exists we get a routable local IP.
+    Both IPv4 and IPv6 are checked, so an IPv6-only network is caught too.
     """
     import socket
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("192.0.2.1", 9))          # TEST-NET-1; no packets sent
-        ip = s.getsockname()[0]
-        s.close()
-        return not (ip.startswith("127.") or ip == "0.0.0.0")
-    except OSError:
-        return False
+    probes = [(socket.AF_INET, ("192.0.2.1", 9))]            # TEST-NET-1
+    if getattr(socket, "AF_INET6", None) is not None:
+        probes.append((socket.AF_INET6, ("2001:db8::1", 9)))  # IPv6 documentation prefix
+    for family, dest in probes:
+        try:
+            s = socket.socket(family, socket.SOCK_DGRAM)
+            try:
+                s.connect(dest)                  # selects a route; no packets sent
+                ip = s.getsockname()[0].split("%")[0].lower()
+            finally:
+                s.close()
+        except OSError:
+            continue                             # no route for this family
+        if ip.startswith("127.") or ip in ("0.0.0.0", "::", "::1") or ip[:3] in ("fe8", "fe9", "fea", "feb"):
+            continue                             # loopback, unspecified or link-local
+        return True
+    return False
 
 
 def script_sha256() -> str:
@@ -774,7 +801,12 @@ def _share_encode(threshold, total, idx, data):
 
 
 def _share_decode(text):
-    raw = bytes.fromhex(text.strip())
+    try:
+        raw = bytes.fromhex("".join(text.split()))
+    except ValueError:
+        raise ValueError("not a share (shares are hexadecimal, 0-9 a-f)") from None
+    if len(raw) < 6:
+        raise ValueError("share is too short (mistyped or cut off?)")
     body, chk = raw[:-2], raw[-2:]
     if hashlib.sha256(body).digest()[:2] != chk:
         raise ValueError("share checksum failed (mistyped?)")
@@ -1053,9 +1085,9 @@ def print_qr(text: str) -> bool:
     fails, and an xpub is public, so it can just be copied.
     """
     m = _make_qr_bytes(text)
-    if m is None:
+    if m is None or not _ansi_ok():
         return False
-    qz = 4                                          # QR spec: >= 4-module quiet zone
+    qz = 4                                         # QR spec: >= 4-module quiet zone
     n = len(m)
     g = [[0] * (n + 2 * qz) for _ in range(n + 2 * qz)]
     for r in range(n):
@@ -1197,20 +1229,25 @@ def dice_quality(rolls: str, faces: str = "123456"):
     elif chi2 > warn_th:
         findings.append(("WARN", f"face frequencies somewhat uneven (chi2={chi2:.1f}), may be chance"))
 
+    # Streak and repeated-block limits depend on the number of faces: runs and
+    # repeats are likelier with 4 faces than with 6, so the d6 limits would
+    # falsely reject fair raw-dice input. Each FAIL limit keeps a fair input's
+    # false-alarm odds under about 1 in 10,000 at these roll counts.
+    streak_warn, streak_fail, block = (9, 11, 14) if k <= 4 else (7, 9, 12)
     longest = cur = 1 if n else 0
     for i in range(1, n):
         cur = cur + 1 if rolls[i] == rolls[i - 1] else 1
         longest = max(longest, cur)
-    if longest >= 9:
+    if longest >= streak_fail:
         findings.append(("FAIL", f"{longest} identical rolls in a row, stuck die or faked"))
-    elif longest >= 7:
+    elif longest >= streak_warn:
         findings.append(("WARN", f"longest identical streak is {longest}, improbable but possible"))
 
     period = (rolls + rolls).find(rolls, 1) if n else 0
     if 0 < period < n and n % period == 0:
         findings.append(("FAIL", f"rolls repeat with period {period}, patterned/copy-pasted"))
     else:
-        seen, L = set(), 12
+        seen, L = set(), block
         for i in range(0, n - L + 1):
             sub = rolls[i:i + L]
             if sub in seen:
@@ -1518,6 +1555,18 @@ def selftest(words=None) -> None:
     req(_has_fail("".join("12"[b & 1] for b in _stream[:128]), "1234"),
         "raw-dice check missed a 2-face die")
     req(_has_fail("1234" * 32, "1234"), "raw-dice check missed a periodic sequence")
+    # Streak limits scale with the face count: a 10-roll run in otherwise fair
+    # 1-4 input is plausible (WARN), an 11-roll run is rejected (FAIL).
+    req(not _has_fail(good4[:40] + "1" * 10 + good4[50:], "1234"),
+        "raw-dice check falsely FAILed a plausible 10-roll streak")
+    req(_has_fail(good4[:40] + "1" * 11 + good4[51:], "1234"),
+        "raw-dice check missed an 11-roll streak")
+
+    # 2a4. This script's own folder must not be on the import path (a planted
+    #      secrets.py or hashlib.py there would otherwise replace the real one).
+    _own = os.path.normcase(os.path.realpath(os.path.dirname(os.path.abspath(__file__))))
+    req(all(os.path.normcase(os.path.realpath(p or os.curdir)) != _own for p in sys.path),
+        "this script's folder is on sys.path (planted-module risk)")
 
     # 2b. secp256k1: private key 1 -> generator point G (compressed).
     req(_priv_to_pub(1).hex() ==
@@ -1609,6 +1658,22 @@ def selftest(words=None) -> None:
     for combo in itertools.combinations(shares, 3):
         req(shamir_combine(list(combo)) == sec, "Shamir 3-of-5 recovery")
     req(shamir_combine(shares[:2]) != sec, "Shamir threshold leak: 2 shares recovered secret")
+    # --recover's cross-check: an extra share from the SAME split rebuilds the
+    # same secret when swapped in; a share from ANOTHER split does not.
+    other = shamir_split(secrets.token_bytes(32), 3, 5)
+    req(shamir_combine(shares[:2] + [shares[4]]) == sec, "Shamir extra-share cross-check (same split)")
+    req(shamir_combine(shares[:2] + [other[4]]) != sec, "Shamir extra-share cross-check (mixed split)")
+    # A mistyped share must raise ValueError (re-prompt), never crash.
+    _good = _share_encode(3, 5, 1, sec)
+    _typo = _good[:-1] + ("1" if _good[-1] == "0" else "0")     # last digit always changed
+    _short = (b"\x02" + hashlib.sha256(b"\x02").digest()[:2]).hex()  # valid checksum, too short
+    for _bad in ("zz12", "abcd", _typo, _short):
+        try:
+            _share_decode(_bad)
+            _ok = False
+        except ValueError:
+            _ok = True
+        req(_ok, f"share decoder must reject {_bad[:8]!r}...")
 
     # 2j. Fingerprint is deterministic and non-trivial.
     req(seed_fingerprint(seed0) == seed_fingerprint(seed0) and len(seed_fingerprint(seed0)) == 8,
@@ -1789,6 +1854,38 @@ def recommend_tails() -> None:
 _MASK_HOLD_SECS = 0.6            # keep revealed this long after the last SPACE
 
 
+def _ansi_ok() -> bool:
+    """True if the terminal will act on ANSI escape codes. A Windows console
+    ignores them (and prints them as junk) unless virtual-terminal processing
+    is switched on, and Python never switches it on. Without it the mask cannot
+    redraw over the seed and the closing wipe does nothing, so the seed would
+    stay on screen while the tool said it was gone. Switch it on here and put
+    the console's original mode back when the program exits."""
+    if os.name != "nt":
+        return True
+    try:
+        import atexit
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetStdHandle.restype = wintypes.HANDLE
+        k32.GetStdHandle.argtypes = [wintypes.DWORD]
+        k32.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k32.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        h = k32.GetStdHandle(-11 & 0xFFFFFFFF)   # STD_OUTPUT_HANDLE
+        mode = wintypes.DWORD()
+        if not k32.GetConsoleMode(h, ctypes.byref(mode)):
+            return False
+        if mode.value & 0x0004:                  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            return True
+        if not k32.SetConsoleMode(h, mode.value | 0x0004):
+            return False
+        atexit.register(k32.SetConsoleMode, h, mode.value)
+        return True
+    except Exception:
+        return False
+
+
 def _read_key(timeout: float):
     """Return one character typed within `timeout` seconds, else None.
     Cross-platform (msvcrt on Windows, termios/select elsewhere)."""
@@ -1814,6 +1911,8 @@ def _hold_to_reveal(header, masked, revealed, footer) -> bool:
     A terminal cannot see key-release, so 'held' is inferred from the keyboard's
     auto-repeat: revealed while SPACE repeats arrive, re-hidden after a short gap.
     """
+    if not _ansi_ok():
+        return False
     if os.name != "nt":
         try:
             import termios, tty            # noqa: F401  (probe availability)
@@ -1884,6 +1983,9 @@ def show_secret(header, masked, revealed, footer, hide: bool) -> None:
         return
     for ln in header + revealed + footer:   # plain fallback (always readable)
         print(ln)
+    if interactive:
+        print("  (This terminal cannot mask or wipe the secret, so it is shown plainly.")
+        print("   Close this window once you have written it down.)")
 
 
 # --------------------------------------------------------------------------- #
@@ -1952,9 +2054,17 @@ def main():
         print(f"bip39gen.py SHA-256: {digest}")
         side = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bip39gen.sha256")
         if os.path.exists(side):
-            expected = open(side).read().split()[0].strip()
-            print("MATCH, script is unmodified." if expected == digest
-                  else f"MISMATCH, expected {expected}\n  The script has been altered. Do NOT use it.")
+            # Lower-case it: Windows Get-FileHash prints the hash in upper case.
+            try:
+                with open(side) as fh:
+                    expected = fh.read().split()[0].lower()
+            except (OSError, UnicodeDecodeError, IndexError):
+                expected = None
+            if expected is None:
+                print("bip39gen.sha256 is empty or unreadable; compare the hash above by hand.")
+            else:
+                print("MATCH, script is unmodified." if expected == digest
+                      else f"MISMATCH, expected {expected}\n  The script has been altered. Do NOT use it.")
         else:
             print("Record this hash now (e.g. into bip39gen.sha256) to detect future tampering.")
         return
@@ -2066,8 +2176,13 @@ def main():
 
     # ---- recovery mode: rebuild a mnemonic from Shamir shares ----
     if args.recover:
+        # Shares rebuild a live seed, so apply the same air-gap guard as every
+        # other path that handles a secret.
+        if looks_online() and not args.online_ack:
+            sys.exit("\nREFUSING: this machine appears online. The shares rebuild a live seed.\n"
+                     "Run this on an offline machine, or pass --online-ack to override.")
         print("Paste shares, one per line; blank line when done:")
-        parts, thr = [], None
+        parts, meta = [], None
         while True:
             try:
                 line = input("  share: ").strip()
@@ -2075,21 +2190,54 @@ def main():
                 break
             if not line:
                 break
-            t, _n, idx, data = _share_decode(line)
-            thr = t
+            # A bad share is rejected on its own line, so one typo does not
+            # throw away the shares already entered.
+            try:
+                t, n_tot, idx, data = _share_decode(line)
+            except ValueError as exc:
+                print(f"    rejected: {exc}. Type that share again.")
+                continue
+            if not (2 <= t <= n_tot and 1 <= idx <= n_tot and len(data) in (16, 20, 24, 28, 32)):
+                print("    rejected: this is not a share made by --split. Type it again.")
+                continue
+            if meta is None:
+                meta = (t, n_tot, len(data))
+            elif (t, n_tot, len(data)) != meta:
+                print("    rejected: this share belongs to a DIFFERENT split (its threshold, share")
+                print("    count or seed length differ from the first share). Skipped.")
+                continue
+            if any(idx == p[0] for p in parts):
+                print(f"    share {idx} was already entered. Skipped.")
+                continue
             parts.append((idx, data))
+        thr = meta[0] if meta else None
         if thr is None or len(parts) < thr:
             sys.exit(f"Need {thr or '?'} shares; got {len(parts)}. Nothing recovered.")
         entropy = shamir_combine(parts[:thr])
+        # Any `thr` shares rebuild SOME entropy, and any entropy encodes to a
+        # checksum-valid mnemonic, so the checksum cannot catch shares mixed
+        # from two different splits. An extra share can: every share of one
+        # split lies on the same polynomial, so swapping it in must rebuild the
+        # same entropy.
+        for extra in parts[thr:]:
+            if shamir_combine(parts[:thr - 1] + [extra]) != entropy:
+                sys.exit("\nRecovery failed: these shares do not all come from the SAME split.\n"
+                         "At least one belongs to a different backup. Nothing recovered.")
         mnemonic = entropy_to_mnemonic(entropy, words)
         if not verify_mnemonic(mnemonic, words):
-            sys.exit("Recovery failed: shares did not reconstruct a valid seed.")
+            sys.exit("INTERNAL ERROR: recovered entropy did not encode to a valid mnemonic. Aborting.")
         # The recovered mnemonic is the seed, mask it like any other secret.
         _fp = seed_fingerprint(mnemonic_to_seed(" ".join(mnemonic), ""))
+        _check = ("  Checked: the extra share(s) agree with the others." if len(parts) > thr else
+                  f"  Only {thr} shares were entered, so they could not be cross-checked. Compare the")
+        _ftr = [f"  fingerprint (without passphrase): {_fp}", _check]
+        if len(parts) == thr:
+            _ftr += ["  fingerprint above with the one printed when you split. If they differ,",
+                     "  a share came from a different backup. Entering one extra share checks it."]
         show_secret(["\n  Recovered mnemonic (" + str(len(mnemonic)) + " words):"],
                     ["  " + " ".join("•" * 4 for _ in mnemonic)],
                     ["  " + " ".join(mnemonic)],
-                    [f"  fingerprint: {_fp}   (non-secret; matches iff seeds match)"],
+                    _ftr,
                     not args.show)
         return
 
@@ -2184,7 +2332,8 @@ def main():
                     print("  just copy the TEXT above and import it, e.g. Sparrow Wallet, Electrum.")
                     print("  (Trezor Suite is for use WITH a Trezor device, not xpub watch-only import.)")
                 else:
-                    print("  (xpub too long for the built-in QR sizes; use the text above)")
+                    print("  (No QR: the xpub is too long for the built-in QR sizes, or this")
+                    print("   terminal cannot draw colours. Use the text above.)")
             print("=" * 66)
 
     if split_tn:
@@ -2197,8 +2346,12 @@ def main():
                       "=" * 66]
         _sp_revealed = [f"    share {x}: {_share_encode(t, n, x, data)}" for x, data in shares]
         _sp_masked = [f"    share {x}: " + "•" * 24 for x, _ in shares]
+        _sp_fp = seed_fingerprint(mnemonic_to_seed(" ".join(mnemonic), ""))
         _sp_footer = [
             "=" * 66,
+            f"  fingerprint (without passphrase): {_sp_fp}   (non-secret)",
+            "  Write it next to each share. --recover prints the same value, which",
+            "  proves the shares you combined all came from THIS split.",
             f"  Store shares in SEPARATE places. Fewer than {t} reveal NOTHING.",
             "  The BIP39 passphrase (25th word) is NOT in these shares. If this wallet",
             "  uses one, store it SEPARATELY, the shares alone will not recover the funds.",

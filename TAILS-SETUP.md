@@ -84,7 +84,7 @@ No network = nothing can ever be sent out. This is the whole point.
    You should see `bip39gen.py` and `english.txt`.
 5. **Check the file is the genuine, untampered version** (prints `bip39gen.py: OK`):
    ```bash
-   echo "01e6cc6da7fe28e96c7e71b4f17eb1f5fd0217afd7691b3cdd77841b87f33474  bip39gen.py" | sha256sum -c
+   echo "5a52e0a86005d461c518b6c0434c8b24eebf74c22468929137c353558f40e552  bip39gen.py" | sha256sum -c
    ```
    > If it says `FAILED`, **STOP**, do not use the file.
 6. **Prove the code works** (prints `SELFTEST PASSED`):

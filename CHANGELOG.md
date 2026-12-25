@@ -8,6 +8,59 @@ BIP39 / BIP32 / BIP84 / BIP86 test vectors, and by the recorded SHA-256 in `bip3
 
 ---
 
+## [1.6.5], 2026-12-25
+
+### Security
+- **A planted module next to the script can no longer run inside it.** Python puts the
+  script's own folder first on the import path, so a `secrets.py`, `hashlib.py` or
+  sourceless `.pyc` dropped beside `bip39gen.py` replaced the real standard-library
+  module, while `--verify-self` (which hashes only `bip39gen.py`) still reported MATCH.
+  This affected direct runs as well as the menu. Both scripts now drop their own folder
+  from the import path before importing anything, the menu loads `bip39gen.py` by its
+  exact path, and the launchers start Python with `-I` (isolated mode). Re-tested with
+  5 planted `.py` and 1 planted `.pyc` module: none loaded.
+- **The masked seed no longer stays on screen on Windows.** The hold-to-reveal display
+  and the closing wipe use ANSI escape codes, which a Windows 10 console ignores unless
+  virtual-terminal mode is on, and Python never turns it on. In a console opened like
+  `start-windows.bat`, the seed stayed visible after SPACE was released and after the
+  tool printed "screen wiped". The display now switches ANSI on through the Windows
+  console API (the original mode is restored on exit); if it cannot, the secret is
+  printed plainly with a note to close the window. `--qr` uses the same switch.
+- **`--recover` now has the air-gap guard** that every other secret-handling path
+  already had. It rebuilt and showed a full seed on an online machine without asking.
+
+### Fixed
+- **Shares from two different splits were silently combined into a wrong seed.** Any
+  set of shares rebuilds some entropy, and any entropy encodes to a checksum-valid
+  mnemonic, so the "shares did not reconstruct a valid seed" check could never trigger.
+  Measured: mixing one share each from two 2-of-3 splits produced a wrong, valid-looking
+  seed in 4000 of 4000 trials. Now: shares whose threshold, share count or length differ
+  are rejected as they are typed; if more shares than the threshold are entered, each
+  extra one is cross-checked against the rest and a mismatch aborts; `--split` prints a
+  fingerprint (computed without the passphrase) and `--recover` prints the same value,
+  so a recovery from exactly the threshold can be compared by hand.
+- **A mistyped share no longer crashes `--recover`.** It used to stop with a traceback,
+  discarding the shares already entered. Bad, duplicate and too-short shares are now
+  rejected on their own line and the prompt continues.
+- **Raw dice false aborts halved.** The streak and repeated-block limits were tuned for
+  six faces but also applied to raw dice, which are judged over four. Fair raw-dice
+  input now aborts about 0.11% of the time, the same as whitened dice (the remaining
+  cause is the deliberate p = 0.001 chi-square check).
+- **IPv6-only networks are now detected** by the air-gap check (it probed IPv4 only).
+- **`--verify-self`** accepts an upper-case hash in `bip39gen.sha256` (what Windows
+  `Get-FileHash` prints) and no longer crashes on an empty sidecar.
+
+### Added
+- Self-test coverage: import-path guard, four-face streak limits, the share cross-check,
+  and rejection of mistyped and too-short shares. Each was shown to fail the self-test
+  when the guard is removed.
+
+### Notes
+- The entropy pipeline (CSPRNG XOR physical) and all key/address math are unchanged. The
+  share format is unchanged, so existing shares still recover.
+
+---
+
 ## [1.6.4], 2026-12-23
 
 ### Fixed

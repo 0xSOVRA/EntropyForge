@@ -98,7 +98,7 @@ unless you pass `--force`.
 ```bash
 # 1. Confirm the file is the audited version
 sha256sum bip39gen.py
-# -> 01e6cc6da7fe28e96c7e71b4f17eb1f5fd0217afd7691b3cdd77841b87f33474
+# -> 5a52e0a86005d461c518b6c0434c8b24eebf74c22468929137c353558f40e552
 
 # 2. Prove the code is correct (matches official test vectors)
 python3 bip39gen.py --selftest        # expect: SELFTEST PASSED
@@ -142,8 +142,8 @@ Based on a line-by-line audit of this version:
   `open()` in the code is **read-only** (the wordlist, and the script itself for the
   integrity check).
 - **No network.** The only network-capable call is an *optional* check that detects an
-  active network route **without sending a single packet** (a UDP `connect()` to a
-  reserved, non-routable address just reads the routing table). No `urllib`,
+  active network route **without sending a single packet** (a UDP `connect()` to
+  reserved, non-routable IPv4 and IPv6 addresses just reads the routing table). No `urllib`,
   `requests`, `http`, or any transmitting socket.
 - **Standard library only**, nothing to `pip install`, nothing fetched, nothing hidden.
 - **Randomness from the OS CSPRNG** (`secrets`), never the insecure `random` module.

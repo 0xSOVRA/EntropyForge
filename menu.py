@@ -10,9 +10,23 @@ Run it by double-clicking start-windows.bat (Windows) or start-mac.command (Mac)
 or directly:  python3 menu.py   (Windows: python menu.py)
 """
 import os
-import secrets
 import sys
-import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# Import nothing from this folder by name. Python puts the script's folder first
+# on sys.path, so a planted secrets.py or hashlib.py here would replace the real
+# standard-library module (in this menu and in bip39gen.py) while
+# --verify-self still said MATCH. Drop the folder before any other import, then
+# load bip39gen.py below by its exact path. os and sys are loaded by the
+# interpreter before this file runs, so they cannot be shadowed this way.
+_own = {os.path.normcase(os.path.realpath(d))
+        for d in (HERE, os.path.dirname(os.path.realpath(__file__)))}
+sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.realpath(p or os.curdir)) not in _own]
+
+import importlib.util  # noqa: E402  (must come after the sys.path fix above)
+import secrets  # noqa: E402
+import tempfile  # noqa: E402
 
 # Never load or write cached bytecode for bip39gen. Otherwise Python runs any
 # __pycache__/bip39gen.*.pyc whose header matches the source's timestamp and
@@ -23,11 +37,12 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.pycache_prefix = os.path.join(tempfile.gettempdir(), "no-pycache-" + secrets.token_hex(8))
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(HERE)  # so english.txt and bip39gen.py are found next to this file
 
 try:
-    import bip39gen
+    _spec = importlib.util.spec_from_file_location("bip39gen", os.path.join(HERE, "bip39gen.py"))
+    bip39gen = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(bip39gen)
 except Exception as exc:  # pragma: no cover
     print("ERROR: could not load bip39gen.py from this folder:", exc)
     try:

@@ -7,9 +7,9 @@ you can run against `bip39gen.py`.
 ## Design principles (what the code is built to guarantee)
 
 1. **No network.** The program never transmits data. The only network-capable call is
-   an *offline* air-gap check that reads the routing table via a UDP `connect()` to a
-   reserved, non-routable address (`192.0.2.1`, TEST-NET-1), which sends **zero
-   packets**.
+   an *offline* air-gap check that reads the routing table via a UDP `connect()` to
+   reserved, non-routable addresses (`192.0.2.1`, TEST-NET-1, and `2001:db8::1`, the
+   IPv6 documentation prefix), which sends **zero packets**.
 2. **No disk writes.** Secrets are printed to the screen only. Every `open()` in the
    code is read-only (the wordlist, and the script itself for the integrity check).
 3. **Standard library only.** No third-party packages, nothing fetched, nothing hidden.
@@ -33,14 +33,16 @@ you can run against `bip39gen.py`.
 
 ### 1. Integrity
 ```bash
-echo "01e6cc6da7fe28e96c7e71b4f17eb1f5fd0217afd7691b3cdd77841b87f33474  bip39gen.py" | sha256sum -c
+echo "5a52e0a86005d461c518b6c0434c8b24eebf74c22468929137c353558f40e552  bip39gen.py" | sha256sum -c
 python3 bip39gen.py --verify-self          # -> MATCH
 python3 bip39gen.py --selftest             # -> SELFTEST PASSED
 ```
 
-### 2. Static analysis (should return nothing but the air-gap socket)
+### 2. Static analysis
 ```bash
-# network / exec / obfuscation / file-writes
+# network / exec / obfuscation / file-writes: expect ONLY the ctypes lines of
+# _ansi_ok(), which switch on the Windows console's ANSI mode (GetConsoleMode /
+# SetConsoleMode on kernel32), so the masked display and screen wipe work there
 grep -nE "urllib|requests|http|subprocess|os\.system|eval\(|exec\(|base64|marshal|pickle|ctypes|socket\.(send|sendto)|open\([^)]*['\"][wax]" bip39gen.py
 # every import must be stdlib
 grep -nE "^import |^from " bip39gen.py
@@ -62,8 +64,9 @@ Paste the whole `bip39gen.py` into any model and ask the questions in `README.md
 
 | Check | Result |
 |---|---|
-| Imports | all 8 are Python stdlib |
-| Network / exec / obfuscation / file-write scan | none found |
+| Imports | all 8 top-level imports are Python stdlib (function-level ones too) |
+| Network / exec / obfuscation / file-write scan | none found (only the Windows console `ctypes` call) |
+| Planted module beside the script | ignored: the script's folder is removed from the import path |
 | Randomness source | `secrets` only (CSPRNG), no `random` |
 | Runtime file writes during generation | **NONE** |
 | Runtime bytes transmitted | **0** (only a packet-free air-gap check) |
